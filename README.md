@@ -57,3 +57,6 @@ PYTHONPATH=. python scripts/partD_build_index.py
 PYTHONPATH=. python scripts/partD_support_assistant.py
 PYTHONPATH=. python tests/api_checks.py
 PYTHONPATH=. python scripts/partE_mlops_and_fairness.py
+## Live Deployment
+- Vercel URL: https://zomato-order-intelligence-dusky.vercel.app
+- Swagger Docs: https://zomato-order-intelligence-dusky.vercel.app/docs
