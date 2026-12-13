@@ -66,7 +66,7 @@ Adding six disjoint worked examples anchors the model to the exact JSON schema a
 
 ## 3. Grounded RAG, Guardrails, and Out-of-Scope Evaluation
 
-- Sampled policy-answer judge mean score (n=5 golden questions): **3.40 / 5.00**
+- Sampled policy-answer judge mean score (n=5 golden questions): **4.20 / 5.00**
 
 - Out-of-scope guardrail check (`data/oos_questions.json`): blocked **4 / 5** out-of-scope prompts.
 

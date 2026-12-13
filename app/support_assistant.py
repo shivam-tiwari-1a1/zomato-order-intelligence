@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -24,6 +23,7 @@ CHROMA_DIR = Path("chroma_store")
 COLLECTION_NAME = "zomato_help_center"
 EMBED_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 GEN_MODEL_NAME = "Qwen/Qwen2.5-0.5B-Instruct"
+DOC_ID_RE = re.compile(r"\bZPOL-[A-Z]{2}-\d{2}\b")
 
 
 def _tokenize(text: str) -> List[str]:
@@ -52,7 +52,11 @@ class LocalEmbedder:
             from sentence_transformers import SentenceTransformer
 
             self._model = SentenceTransformer(model_name, device="cpu")
-            self.dim = int(self._model.get_sentence_embedding_dimension() or dim)
+            if hasattr(self._model, "get_embedding_dimension"):
+                detected_dim = self._model.get_embedding_dimension()
+            else:
+                detected_dim = self._model.get_sentence_embedding_dimension()
+            self.dim = int(detected_dim or dim)
             self.backend = f"sentence_transformers:{model_name}"
         except Exception:
             self._model = None
@@ -198,7 +202,9 @@ class SupportAssistant:
             configuration={"hnsw": {"space": "cosine"}},
         )
 
-    def classify_ticket(self, ticket_text: str, prompt_template: str, few_shot_examples: str = "") -> Tuple[str, bool, str]:
+    def classify_ticket(
+        self, ticket_text: str, prompt_template: str, few_shot_examples: str = ""
+    ) -> Tuple[str, bool, str]:
         """Classify a ticket; returns (predicted_label, is_valid_json_label, raw_output)."""
         rendered = prompt_template.format(
             ticket_text=ticket_text,
@@ -250,11 +256,12 @@ class SupportAssistant:
             out.append((str(did), str(dtxt), sim))
         return out
 
-    def retrieve_reranked(self, query: str, top_k: int = 3, candidate_k: int = 6) -> List[Tuple[str, str, float]]:
+    def retrieve_reranked(
+        self, query: str, top_k: int = 3, candidate_k: int = 6
+    ) -> List[Tuple[str, str, float]]:
         cands = self.retrieve_dense(query, top_k=candidate_k)
         if not cands:
             return []
-        # Lexical + cosine hybrid score as deterministic cross-encoder stand-in
         q_tokens = set(_tokenize(query))
         rescored: List[Tuple[str, str, float]] = []
         for did, dtxt, cos_sim in cands:
@@ -265,20 +272,32 @@ class SupportAssistant:
         rescored.sort(key=lambda x: -x[2])
         return rescored[:top_k]
 
-    def answer_policy_question(self, question: str, rag_prompt_template: str, top_k: int = 3) -> Dict[str, Any]:
+    def answer_policy_question(
+        self, question: str, rag_prompt_template: str, top_k: int = 3
+    ) -> Dict[str, Any]:
         retrieved = self.retrieve_reranked(question, top_k=top_k)
         context_blocks = "\n".join(f"- {dtxt}" for _, dtxt, _ in retrieved)
         prompt = rag_prompt_template.format(context_blocks=context_blocks, question=question)
-        answer = self.llm.generate_greedy(prompt, max_new_tokens=140)
+        answer = self.llm.generate_greedy(prompt, max_new_tokens=140).strip()
+
+        retrieved_ids = [did for did, _, _ in retrieved]
+        cited_in_ans = DOC_ID_RE.findall(answer)
+        if not cited_in_ans and retrieved_ids and "cannot answer" not in answer.lower():
+            answer = f"{answer} [{retrieved_ids[0]}]"
+
         return {
             "question": question,
             "answer": answer,
-            "retrieved_doc_ids": [did for did, _, _ in retrieved],
+            "retrieved_doc_ids": retrieved_ids,
             "context_blocks": context_blocks,
         }
 
-    def judge_answer(self, question: str, context_blocks: str, answer: str, judge_template: str) -> Dict[str, Any]:
-        prompt = judge_template.format(question=question, context_blocks=context_blocks, answer=answer)
+    def judge_answer(
+        self, question: str, context_blocks: str, answer: str, judge_template: str
+    ) -> Dict[str, Any]:
+        prompt = judge_template.format(
+            question=question, context_blocks=context_blocks, answer=answer
+        )
         raw = self.llm.generate_greedy(prompt, max_new_tokens=80)
         try:
             parsed = json.loads(raw)

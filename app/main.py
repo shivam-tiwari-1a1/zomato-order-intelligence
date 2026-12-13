@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import joblib
+import pandas as pd
+from fastapi import FastAPI
+from pydantic import BaseModel, Field
+
+from app.support_assistant import SupportAssistant
+from guardrails.input_guard import check_input_guardrail
+from guardrails.output_guard import check_output_guardrail
+from mlops.monitoring import log_prediction_event, summarize_prediction_logs
+
+ETA_MODEL_PATH = Path("models/eta_pipeline.joblib")
+CANCEL_MODEL_PATH = Path("models/cancel_pipeline.joblib")
+THRESHOLD_PATH = Path("models/cancel_threshold.json")
+RAG_PROMPT_PATH = Path("prompts/rag_answer.txt")
+TRIAGE_PROMPT_PATH = Path("prompts/triage_zero_shot.txt")
+
+app = FastAPI(
+    title="Zomato Order Intelligence Platform API",
+    version="1.0.0",
+    description="Unified ETA prediction, cancellation-risk scoring, and policy-grounded support assistant.",
+)
+
+
+class OrderRequest(BaseModel):
+    order_id: int = Field(default=999001)
+    customer_id: int = Field(default=1)
+    restaurant_id: int = Field(default=1)
+    order_ts: str = Field(default="2026-03-15 19:45")
+    city: str = Field(default="Bengaluru")
+    items: int = Field(default=3, ge=1)
+    order_value_inr: float = Field(default=540.0, gt=0)
+    distance_km: Optional[float] = Field(default=4.2)
+    prep_time_min: Optional[float] = Field(default=18.0)
+    rider_load: Optional[float] = Field(default=2.0)
+    weather: Optional[str] = Field(default="clear")
+    payment_mode: str = Field(default="upi")
+    promo_used: int = Field(default=0, ge=0, le=1)
+    is_value_outlier: int = Field(default=0, ge=0, le=1)
+
+
+class SupportRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    mode: str = Field(default="qa", description="'qa' for policy answer or 'triage' for ticket classification")
+
+
+class ServiceState:
+    def __init__(self) -> None:
+        self.eta_model = joblib.load(ETA_MODEL_PATH)
+        self.cancel_model = joblib.load(CANCEL_MODEL_PATH)
+        thresh_cfg = json.loads(THRESHOLD_PATH.read_text(encoding="utf-8"))
+        self.cancel_threshold = float(thresh_cfg["threshold"])
+        self.cancel_model_name = str(thresh_cfg["selected_model"])
+        self.assistant = SupportAssistant()
+        self.rag_prompt = RAG_PROMPT_PATH.read_text(encoding="utf-8")
+        self.triage_prompt = TRIAGE_PROMPT_PATH.read_text(encoding="utf-8")
+
+
+_STATE: Optional[ServiceState] = None
+
+
+def get_state() -> ServiceState:
+    global _STATE
+    if _STATE is None:
+        _STATE = ServiceState()
+    return _STATE
+
+
+@app.get("/health")
+def health() -> Dict[str, Any]:
+    st = get_state()
+    return {
+        "status": "ok",
+        "eta_model_loaded": st.eta_model is not None,
+        "cancel_model_loaded": st.cancel_model is not None,
+        "cancel_threshold": st.cancel_threshold,
+        "monitoring": summarize_prediction_logs(),
+    }
+
+
+@app.post("/predict/order")
+def predict_order(req: OrderRequest) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    st = get_state()
+    payload = req.model_dump()
+    df_row = pd.DataFrame([payload])
+
+    eta_min = float(st.eta_model.predict(df_row)[0])
+    cancel_prob = float(st.cancel_model.predict_proba(df_row)[0, 1])
+    high_risk = bool(cancel_prob >= st.cancel_threshold)
+
+    resp = {
+        "order_id": req.order_id,
+        "predicted_delivery_time_min": round(eta_min, 2),
+        "cancellation_probability": round(cancel_prob, 4),
+        "cancellation_threshold": st.cancel_threshold,
+        "flag_high_cancellation_risk": high_risk,
+    }
+    latency_ms = (time.perf_counter() - t0) * 1000.0
+    log_prediction_event("/predict/order", payload, resp, latency_ms)
+    return resp
+
+
+@app.post("/support/assist")
+def support_assist(req: SupportRequest) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    st = get_state()
+    payload = req.model_dump()
+
+    guard_in = check_input_guardrail(req.text)
+    if not guard_in.allowed:
+        resp = {
+            "blocked": True,
+            "reason": guard_in.reason,
+            "answer": "I cannot assist with that request. Please ask a Zomato help-centre policy or order support question.",
+            "cited_doc_ids": [],
+        }
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        log_prediction_event("/support/assist", payload, resp, latency_ms)
+        return resp
+
+    if req.mode == "triage":
+        cat, valid, _ = st.assistant.classify_ticket(guard_in.sanitized_text, st.triage_prompt)
+        resp = {
+            "blocked": False,
+            "mode": "triage",
+            "category": cat,
+            "valid": valid,
+        }
+    else:
+        raw_ans = st.assistant.answer_policy_question(guard_in.sanitized_text, st.rag_prompt, top_k=2)
+        guard_out = check_output_guardrail(raw_ans["answer"], allowed_doc_ids=st.assistant.doc_ids)
+        resp = {
+            "blocked": False,
+            "mode": "qa",
+            "answer": guard_out.final_text,
+            "cited_doc_ids": guard_out.cited_doc_ids,
+            "retrieved_doc_ids": raw_ans["retrieved_doc_ids"],
+        }
+
+    latency_ms = (time.perf_counter() - t0) * 1000.0
+    log_prediction_event("/support/assist", payload, resp, latency_ms)
+    return resp

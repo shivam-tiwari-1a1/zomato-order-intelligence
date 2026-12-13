@@ -1,0 +1,6 @@
+# Architecture and Engineering Decisions
+
+1. **Deterministic Seed Policy:** `data/generate_data.py` uses seed `2026` as specified; all downstream splits, cross-validation folds, K-Means initializations, Isolation Forest runs, and PyTorch training use seed `42`.
+2. **Leakage Prevention:** Train/test splitting happens immediately after structural data cleaning (`src/cleaning.py`) before computing IQR outlier fences, imputation medians/modes, restaurant frequency maps, or class oversampling (SMOTE runs strictly inside `imblearn.pipeline.Pipeline` training folds).
+3. **Offline Feature Availability:** `prep_time_min` and `rider_load` are retained in the unified feature pipeline (`src/features.py`) and API schema (`app/main.py`), with median imputation fallbacks when live operational values are missing at checkout.
+4. **Local-First Support Assistant:** Policy retrieval indexes `"<doc_id>: <text>"` with L2-normalized embeddings in a cosine ChromaDB store (`chroma_store/`), protected by deterministic regex/policy input and output guardrails (`guardrails/`).
