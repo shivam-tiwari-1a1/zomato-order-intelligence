@@ -1,0 +1,10 @@
+run_id,model,data_version,params_json,cv_rmse_mean,cv_rmse_std,val_rmse,test_rmse,test_mae,test_r2,notes
+eta_01,LinearRegression,6562cc15e32b27fb224cf0a0f5969257d14c6c5bbd044721afbdfeaa6167a411,"{""drop_first"": true}",4.7936,0.164,4.7871,,,,OLS baseline with drop-first OHE
+eta_02,KNeighborsRegressor,6562cc15e32b27fb224cf0a0f5969257d14c6c5bbd044721afbdfeaa6167a411,"{""n_neighbors"": 15}",6.9381,0.0,6.8911,,,,Best odd k in [3..31] by 5-fold CV (k=15)
+eta_03,Ridge,6562cc15e32b27fb224cf0a0f5969257d14c6c5bbd044721afbdfeaa6167a411,"{""alpha"": 1.389495}",4.7936,0.1642,4.7865,,,,8-point log grid best alpha
+eta_04,Lasso,6562cc15e32b27fb224cf0a0f5969257d14c6c5bbd044721afbdfeaa6167a411,"{""alpha"": 0.006105}",4.7919,0.1655,4.7815,,,,8-point log grid best alpha
+eta_05,ElasticNet,6562cc15e32b27fb224cf0a0f5969257d14c6c5bbd044721afbdfeaa6167a411,"{""alpha"": 0.001}",4.7934,0.1648,4.7852,,,,8-point log grid best alpha
+eta_06,RandomForestRegressor,6562cc15e32b27fb224cf0a0f5969257d14c6c5bbd044721afbdfeaa6167a411,"{""min_samples_leaf"": 10, ""n_estimators"": 150}",5.3669,0.1355,5.3145,,,,RF with min_samples_leaf=10 (OOB vs val evaluated on 80/20 split)
+eta_07,XGBRegressor_early_stop,6562cc15e32b27fb224cf0a0f5969257d14c6c5bbd044721afbdfeaa6167a411,"{""best_iteration"": 143, ""learning_rate"": 0.05, ""max_depth"": 6, ""n_estimators"": 500}",4.9751,0.0,4.9751,,,,Early stopping on 20% val split (not used in CV search)
+eta_08,Ridge_GridSearchCV,6562cc15e32b27fb224cf0a0f5969257d14c6c5bbd044721afbdfeaa6167a411,"{""alpha"": 1.0}",4.7936,0.1468,4.7866,,,,Exhaustive GridSearchCV over Ridge alpha
+FINAL,XGBRegressor_FINAL,6562cc15e32b27fb224cf0a0f5969257d14c6c5bbd044721afbdfeaa6167a411,"{""colsample_bytree"": 1.0, ""learning_rate"": 0.05, ""max_depth"": 3, ""min_child_weight"": 1, ""n_estimators"": 450, ""subsample"": 0.7}",4.8963,0.1417,4.9028,4.9673,3.584,0.8866,Selected best ETA model from 24-config RandomizedSearchCV
