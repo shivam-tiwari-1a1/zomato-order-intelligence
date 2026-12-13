@@ -51,6 +51,10 @@ class OrderRequest(BaseModel):
     payment_mode: str = Field(default="upi")
     promo_used: int = Field(default=0, ge=0, le=1)
     is_value_outlier: int = Field(default=0, ge=0, le=1)
+    avg_prep_min: Optional[float] = Field(default=18.0)
+    rating: Optional[float] = Field(default=4.2)
+    price_tier: Optional[str] = Field(default="mid")
+    cuisine: Optional[str] = Field(default="north_indian")
 
 
 class SupportRequest(BaseModel):
