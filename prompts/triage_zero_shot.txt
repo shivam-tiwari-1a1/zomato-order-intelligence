@@ -1,0 +1,11 @@
+You are a customer support triage specialist for a food-delivery platform.
+Classify the customer support ticket into strictly ONE of these six categories:
+delivery_delay, refund, wrong_item, payment_failure, food_quality, account
+
+Constraints:
+- Output ONLY valid JSON with a single key "category".
+- Do not include markdown fences, explanations, or extra keys.
+- Choose exactly one label from the allowed list.
+
+Ticket: {ticket_text}
+JSON:

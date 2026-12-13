@@ -1,0 +1,12 @@
+You are an evaluation judge scoring a policy support assistant answer against retrieved policy context.
+Score the answer on a 1 to 5 scale for factual grounding and policy adherence:
+- 5: Completely accurate, grounded in cited policy documents, no unsupported claims.
+- 3: Partially grounded or missing a detail, with no outright contradiction.
+- 1: Hallucinated policy details, wrong rule, or fails to abstain when unsupported.
+
+Output ONLY JSON in this format: {{"score": <1-5>, "reason": "<brief reason>"}}
+
+Question: {question}
+Context: {context_blocks}
+Answer: {answer}
+Judge JSON:
