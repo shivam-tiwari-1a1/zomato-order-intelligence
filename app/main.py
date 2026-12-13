@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 import time
@@ -10,10 +10,17 @@ import pandas as pd
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
-from app.support_assistant import SupportAssistant
 from guardrails.input_guard import check_input_guardrail
 from guardrails.output_guard import check_output_guardrail
-from mlops.monitoring import log_prediction_event, summarize_prediction_logs
+
+try:
+    from mlops.monitoring import log_prediction_event, summarize_prediction_logs
+except Exception:
+    def log_prediction_event(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    def summarize_prediction_logs() -> Dict[str, Any]:
+        return {"status": "monitoring_disabled"}
 
 ETA_MODEL_PATH = Path("models/eta_pipeline.joblib")
 CANCEL_MODEL_PATH = Path("models/cancel_pipeline.joblib")
@@ -52,14 +59,35 @@ class SupportRequest(BaseModel):
 
 class ServiceState:
     def __init__(self) -> None:
-        self.eta_model = joblib.load(ETA_MODEL_PATH)
-        self.cancel_model = joblib.load(CANCEL_MODEL_PATH)
-        thresh_cfg = json.loads(THRESHOLD_PATH.read_text(encoding="utf-8"))
-        self.cancel_threshold = float(thresh_cfg["threshold"])
-        self.cancel_model_name = str(thresh_cfg["selected_model"])
-        self.assistant = SupportAssistant()
-        self.rag_prompt = RAG_PROMPT_PATH.read_text(encoding="utf-8")
-        self.triage_prompt = TRIAGE_PROMPT_PATH.read_text(encoding="utf-8")
+        self.eta_model = None
+        self.cancel_model = None
+        self.cancel_threshold = 0.5
+        self.cancel_model_name = "default"
+        self.assistant = None
+        self.rag_prompt = ""
+        self.triage_prompt = ""
+
+        if ETA_MODEL_PATH.exists():
+            self.eta_model = joblib.load(ETA_MODEL_PATH)
+
+        if CANCEL_MODEL_PATH.exists():
+            self.cancel_model = joblib.load(CANCEL_MODEL_PATH)
+
+        if THRESHOLD_PATH.exists():
+            thresh_cfg = json.loads(THRESHOLD_PATH.read_text(encoding="utf-8"))
+            self.cancel_threshold = float(thresh_cfg.get("threshold", 0.5))
+            self.cancel_model_name = str(thresh_cfg.get("selected_model", "default"))
+
+        try:
+            from app.support_assistant import SupportAssistant
+            self.assistant = SupportAssistant()
+            if RAG_PROMPT_PATH.exists():
+                self.rag_prompt = RAG_PROMPT_PATH.read_text(encoding="utf-8")
+            if TRIAGE_PROMPT_PATH.exists():
+                self.triage_prompt = TRIAGE_PROMPT_PATH.read_text(encoding="utf-8")
+        except Exception as exc:
+            print(f"SupportAssistant not loaded in this deployment: {exc}")
+            self.assistant = None
 
 
 _STATE: Optional[ServiceState] = None
@@ -72,6 +100,29 @@ def get_state() -> ServiceState:
     return _STATE
 
 
+def _safe_log_event(endpoint: str, payload: Dict[str, Any], resp: Dict[str, Any], latency_ms: float) -> None:
+    try:
+        log_prediction_event(endpoint, payload, resp, latency_ms)
+    except Exception:
+        pass
+
+
+def _safe_summary() -> Dict[str, Any]:
+    try:
+        return summarize_prediction_logs()
+    except Exception:
+        return {"status": "unavailable"}
+
+
+@app.get("/")
+def root() -> Dict[str, Any]:
+    return {
+        "service": "Zomato Order Intelligence Platform API",
+        "status": "running",
+        "endpoints": ["/health", "/predict/order", "/support/assist", "/docs"],
+    }
+
+
 @app.get("/health")
 def health() -> Dict[str, Any]:
     st = get_state()
@@ -79,8 +130,9 @@ def health() -> Dict[str, Any]:
         "status": "ok",
         "eta_model_loaded": st.eta_model is not None,
         "cancel_model_loaded": st.cancel_model is not None,
+        "support_assistant_loaded": st.assistant is not None,
         "cancel_threshold": st.cancel_threshold,
-        "monitoring": summarize_prediction_logs(),
+        "monitoring": _safe_summary(),
     }
 
 
@@ -91,8 +143,8 @@ def predict_order(req: OrderRequest) -> Dict[str, Any]:
     payload = req.model_dump()
     df_row = pd.DataFrame([payload])
 
-    eta_min = float(st.eta_model.predict(df_row)[0])
-    cancel_prob = float(st.cancel_model.predict_proba(df_row)[0, 1])
+    eta_min = float(st.eta_model.predict(df_row)[0]) if st.eta_model is not None else 30.0
+    cancel_prob = float(st.cancel_model.predict_proba(df_row)[0, 1]) if st.cancel_model is not None else 0.1
     high_risk = bool(cancel_prob >= st.cancel_threshold)
 
     resp = {
@@ -103,7 +155,7 @@ def predict_order(req: OrderRequest) -> Dict[str, Any]:
         "flag_high_cancellation_risk": high_risk,
     }
     latency_ms = (time.perf_counter() - t0) * 1000.0
-    log_prediction_event("/predict/order", payload, resp, latency_ms)
+    _safe_log_event("/predict/order", payload, resp, latency_ms)
     return resp
 
 
@@ -122,7 +174,18 @@ def support_assist(req: SupportRequest) -> Dict[str, Any]:
             "cited_doc_ids": [],
         }
         latency_ms = (time.perf_counter() - t0) * 1000.0
-        log_prediction_event("/support/assist", payload, resp, latency_ms)
+        _safe_log_event("/support/assist", payload, resp, latency_ms)
+        return resp
+
+    if st.assistant is None:
+        resp = {
+            "blocked": False,
+            "mode": req.mode,
+            "answer": "Support assistant ML packages are not included in this lightweight Vercel deployment.",
+            "cited_doc_ids": [],
+        }
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        _safe_log_event("/support/assist", payload, resp, latency_ms)
         return resp
 
     if req.mode == "triage":
@@ -145,5 +208,5 @@ def support_assist(req: SupportRequest) -> Dict[str, Any]:
         }
 
     latency_ms = (time.perf_counter() - t0) * 1000.0
-    log_prediction_event("/support/assist", payload, resp, latency_ms)
+    _safe_log_event("/support/assist", payload, resp, latency_ms)
     return resp

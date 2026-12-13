@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "**/*.py": {
+      "excludeFiles": "{data,experiments,docs,mlops,tests}/**"
+    }
+  }
+}
