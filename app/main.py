@@ -61,6 +61,8 @@ class ServiceState:
     def __init__(self) -> None:
         self.eta_model = None
         self.cancel_model = None
+        self.eta_model_error: Optional[str] = None
+        self.cancel_model_error: Optional[str] = None
         self.cancel_threshold = 0.5
         self.cancel_model_name = "default"
         self.assistant = None
@@ -68,15 +70,28 @@ class ServiceState:
         self.triage_prompt = ""
 
         if ETA_MODEL_PATH.exists():
-            self.eta_model = joblib.load(ETA_MODEL_PATH)
+            try:
+                self.eta_model = joblib.load(ETA_MODEL_PATH)
+            except Exception as exc:
+                self.eta_model_error = str(exc)
+        else:
+            self.eta_model_error = f"Missing file: {ETA_MODEL_PATH}"
 
         if CANCEL_MODEL_PATH.exists():
-            self.cancel_model = joblib.load(CANCEL_MODEL_PATH)
+            try:
+                self.cancel_model = joblib.load(CANCEL_MODEL_PATH)
+            except Exception as exc:
+                self.cancel_model_error = str(exc)
+        else:
+            self.cancel_model_error = f"Missing file: {CANCEL_MODEL_PATH}"
 
         if THRESHOLD_PATH.exists():
-            thresh_cfg = json.loads(THRESHOLD_PATH.read_text(encoding="utf-8"))
-            self.cancel_threshold = float(thresh_cfg.get("threshold", 0.5))
-            self.cancel_model_name = str(thresh_cfg.get("selected_model", "default"))
+            try:
+                thresh_cfg = json.loads(THRESHOLD_PATH.read_text(encoding="utf-8"))
+                self.cancel_threshold = float(thresh_cfg.get("threshold", 0.5))
+                self.cancel_model_name = str(thresh_cfg.get("selected_model", "default"))
+            except Exception:
+                pass
 
         try:
             from app.support_assistant import SupportAssistant
@@ -129,7 +144,9 @@ def health() -> Dict[str, Any]:
     return {
         "status": "ok",
         "eta_model_loaded": st.eta_model is not None,
+        "eta_model_error": st.eta_model_error,
         "cancel_model_loaded": st.cancel_model is not None,
+        "cancel_model_error": st.cancel_model_error,
         "support_assistant_loaded": st.assistant is not None,
         "cancel_threshold": st.cancel_threshold,
         "monitoring": _safe_summary(),
