@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 import joblib
 import pandas as pd
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from guardrails.input_guard import check_input_guardrail
@@ -154,26 +155,36 @@ def health() -> Dict[str, Any]:
 
 
 @app.post("/predict/order")
-def predict_order(req: OrderRequest) -> Dict[str, Any]:
+def predict_order(req: OrderRequest) -> Any:
     t0 = time.perf_counter()
     st = get_state()
     payload = req.model_dump()
     df_row = pd.DataFrame([payload])
 
-    eta_min = float(st.eta_model.predict(df_row)[0]) if st.eta_model is not None else 30.0
-    cancel_prob = float(st.cancel_model.predict_proba(df_row)[0, 1]) if st.cancel_model is not None else 0.1
-    high_risk = bool(cancel_prob >= st.cancel_threshold)
+    try:
+        eta_min = float(st.eta_model.predict(df_row)[0]) if st.eta_model is not None else 30.0
+        cancel_prob = float(st.cancel_model.predict_proba(df_row)[0, 1]) if st.cancel_model is not None else 0.1
+        high_risk = bool(cancel_prob >= st.cancel_threshold)
 
-    resp = {
-        "order_id": req.order_id,
-        "predicted_delivery_time_min": round(eta_min, 2),
-        "cancellation_probability": round(cancel_prob, 4),
-        "cancellation_threshold": st.cancel_threshold,
-        "flag_high_cancellation_risk": high_risk,
-    }
-    latency_ms = (time.perf_counter() - t0) * 1000.0
-    _safe_log_event("/predict/order", payload, resp, latency_ms)
-    return resp
+        resp = {
+            "order_id": req.order_id,
+            "predicted_delivery_time_min": round(eta_min, 2),
+            "cancellation_probability": round(cancel_prob, 4),
+            "cancellation_threshold": st.cancel_threshold,
+            "flag_high_cancellation_risk": high_risk,
+        }
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        _safe_log_event("/predict/order", payload, resp, latency_ms)
+        return resp
+    except Exception as exc:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error": "prediction_failed",
+                "detail": str(exc),
+                "columns_sent": list(df_row.columns),
+            },
+        )
 
 
 @app.post("/support/assist")
